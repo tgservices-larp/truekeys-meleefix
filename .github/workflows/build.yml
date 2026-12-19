@@ -89,13 +89,22 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
+      - name: Windows package (truekeys.exe beside the truekeys.dll it was built against)
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' installer/Cargo.toml | head -1)
+          folder="truekeys-${version}"
+          mkdir -p "pkg/${folder}"
+          cp artifacts/installer-windows/truekeys.exe "pkg/${folder}/truekeys.exe"
+          cp artifacts/payload/target/standin/x86_64-pc-windows-msvc/release/truekeys_runtime.dll "pkg/${folder}/truekeys.dll"
+          cp LICENSE "pkg/${folder}/LICENSE.txt"
+          cp THIRD-PARTY.md "pkg/${folder}/THIRD-PARTY.txt"
+          (cd pkg && zip -r "../truekeys-${version}-windows.zip" "${folder}")
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            artifacts/installer-windows/truekeys.exe
-            artifacts/installer-linux/truekeys
+          files: truekeys-*-windows.zip
           generate_release_notes: true
