@@ -469,7 +469,27 @@ pub fn move_row(doc: &Doc, state_id: &str, from: &str, row: &Row, to: &str) -> O
             let (d, notes, _) = move_native_words(doc, from, &to, std::slice::from_ref(a))?;
             Ok((d, notes))
         }
-        (RowSrc::Hidden { .. }, RowKind::Action(a)) => {
+        (RowSrc::Hidden { key: hk }, RowKind::Action(a)) => {
+            // The game reads some actions only from a native key (the punches on F23), so the action
+            // must stay on its hidden key: move the line that presses it (`key:F23`) and the
+            // key's other actions on that hidden key come along. Taking the action off the key
+            // and writing it as a plain action on `to` leaves the game with nothing to read.
+            let presses: Vec<Control> = state_view(&Model::build(doc), state)
+                .keys
+                .get(&canon_key(from).unwrap_or_else(|| from.to_string()))
+                .map(|s| s.controls.iter().filter(|c| c.src == Src::Section && !c.blocked && c.words.iter().any(|w| alias_target(w).is_some_and(|t| t == *hk))).cloned().collect())
+                .unwrap_or_default();
+            if !presses.is_empty() {
+                let mut d = doc.clone();
+                let mut notes = vec![format!("{} is on the hidden key {hk}, so everything on {hk} moves to {} together", prettify(a), key_label(&to))];
+                for c in &presses {
+                    let cur = current(&d, state, c, from);
+                    let (d2, n) = move_control(&d, state_id, &cur, from, &to)?;
+                    d = d2;
+                    notes.extend(n);
+                }
+                return Ok((d, notes));
+            }
             let (d, mut notes) = remove_row(doc, state_id, from, row)?;
             let (d, n) = append_words(&d, state, &to, std::slice::from_ref(a))?;
             notes.extend(n);
@@ -809,6 +829,12 @@ mod tests {
         assert!(!r2.iter().any(|x| x.kind == RowKind::Action("MELEE_ATTACK_HEAVY".into())));
         assert!(r2.iter().any(|x| x.kind == RowKind::Action("MELEE_ATTACK_LIGHT".into())));
         assert!(r2.iter().any(|x| x.kind == RowKind::Action("RELOAD".into())));
+        // a hidden-key action moves with its alias line: it stays on F23, which the game reads
+        let (dm, _) = move_row(&d, "foot", "R", &heavy, "K").unwrap();
+        let km = rows_of(&dm, "foot", "K");
+        assert!(km.iter().any(|x| x.kind == RowKind::Action("MELEE_ATTACK_HEAVY".into()) && x.src == RowSrc::Hidden { key: "F23".into() }));
+        assert!(!rows_of(&dm, "foot", "R").iter().any(|x| x.kind == RowKind::Action("MELEE_ATTACK_HEAVY".into())));
+        assert_eq!(native_line(&dm, "F23", "MELEE_ATTACK_HEAVY"), native_line(&d, "F23", "MELEE_ATTACK_HEAVY"));
         // a native action moves alone
         let reload = find(&r, "RELOAD");
         let (d3, _) = move_row(&d, "foot", "R", &reload, "K").unwrap();
